@@ -78,11 +78,14 @@ function VACREQ_generar() {
       const conflicto = String(r[12] || '').trim();
       const faltan = dDesde - hoy;
 
-      if (conflicto && dHasta >= hoy && faltan <= VACREQ.DIAS_AVISO) {
+      if (conflicto && !/^⛔/.test(String(r[8] || '')) && dHasta >= hoy && faltan <= VACREQ.DIAS_AVISO) {
         conflictos.push([leg, nombre, servicio, Utilities.formatDate(r[4], tz, 'dd/MM/yyyy'), conflicto]);
       }
 
       if (faltan > VACREQ.DIAS_ANTICIPO || dHasta < hoy) return;
+      // Cruce con bajas: una persona dada de baja no sale de vacaciones → no se pide reemplazo
+      if (/^⛔/.test(String(r[8] || '')) || /Dado de baja/.test(conflicto)) return;
+      if (typeof SYNC_esBaja === 'function' && SYNC_esBaja(leg, nombre, null)) return;
       const clave = leg + '|' + dDesde;
       if (claves.has(clave)) return;
       // Si ya tiene cobertor cargado en VAC - COBERTORES no hace falta REQ
