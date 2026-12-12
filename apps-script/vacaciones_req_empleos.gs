@@ -85,7 +85,6 @@ function VACREQ_generar() {
       if (faltan > VACREQ.DIAS_ANTICIPO || dHasta < hoy) return;
       // Cruce con bajas: una persona dada de baja no sale de vacaciones → no se pide reemplazo
       if (/^⛔/.test(String(r[8] || '')) || /Dado de baja/.test(conflicto)) return;
-      if (typeof SYNC_esBaja === 'function' && SYNC_esBaja(leg, nombre, null)) return;
       const clave = leg + '|' + dDesde;
       if (claves.has(clave)) return;
       // Si ya tiene cobertor cargado en VAC - COBERTORES no hace falta REQ

@@ -7,17 +7,19 @@
  *   resultado en la hoja "🔄 CONTROL SINCRONIZACIÓN" (la crea el script;
  *   es la ÚNICA hoja que el script reescribe).
  *
- *   Fuente oficial de BAJAS:  BASE - BAJAS (+ PERÍODO DE PRUEBA "⚫ BAJA"
- *   solo si la persona tampoco figura en BASE - NOMINA ACTIVA).
- *   Fuente oficial de ACTIVOS: BASE - NOMINA ACTIVA y BASE DE DATOS - BAS.
+ *   CIRCUITO DE BAJA:  1) V10 (CD - SEGUIMIENTO con motivo BAJA / DESPIDO /
+ *   RENUNCIA, o PERÍODO DE PRUEBA "⚫ BAJA")  →  2) Sistema RRHH (aparece en
+ *   BASE - BAJAS y sale de BASE - NOMINA ACTIVA)  →  3) Liquidaciones (deja de
+ *   estar activo en BASE DE DATOS - BAS / ARCA).
+ *   La baja cuenta DESDE EL PASO 1: no hay que esperar a RRHH ni a Liquidaciones.
  *
  *   Cruces que hace:
  *    1. Baja que sigue apareciendo como activa en: _AUSENTES, TABLERO
  *       (licencia en curso / vencida sin alta), ART VIGENTES, MATERNIDAD,
  *       VAC A REPROGRAMAR, VAC - TABLERO, REQ. PARA EMPLEOS, COBERTURAS,
  *       VAC - COBERTORES (como cobertor), BASE - NOMINA ACTIVA y BAS.
- *    2. PERÍODO DE PRUEBA dice BAJA pero no está en BASE - BAJAS y sigue
- *       activo en nómina/BAS (falta cargar la baja o el estado está mal).
+ *    2. Circuito de baja trabado: falta el paso 2 (+7 días) o el paso 3
+ *       (+10 días), o baja vieja de V10 que sigue activa (¿reingreso?).
  *    3. Bajas cargadas SIN legajo en BASE - BAJAS → busca el legajo por DNI.
  *    4. REQ. PARA EMPLEOS abiertos cuya vacación ya no existe.
  *    5. Ausentes / licencias de personas que no están en la nómina activa.
@@ -126,7 +128,8 @@ function SYNC_auditar() {
     SYNC_filas_(ss, 'VAC - TABLERO', 7).forEach(r => {
       if (!r[0] || !(r[5] instanceof Date) || SYNC_dia_(r[5]) < hoy) return;
       const f = fbaja(r[0]);
-      if (f) add('🔻 BAJA CON VACACIONES CARGADAS', r[0], r[1], 'VAC - TABLERO / BASE - VACACIONES', 'Vac. ' + fmt(r[4]) + ' al ' + fmt(r[5]) + ' – baja ' + fmt(f), 'Pedir que den de baja las vacaciones en el sistema');
+      const vigente = f && (B.oficial[String(r[0]).trim().toUpperCase()] || (hoy - f) / 86400000 <= 30);
+      if (vigente) add('🔻 BAJA CON VACACIONES CARGADAS', r[0], r[1], 'VAC - TABLERO / BASE - VACACIONES', 'Vac. ' + fmt(r[4]) + ' al ' + fmt(r[5]) + ' – baja ' + fmt(f), 'Pedir que den de baja las vacaciones en el sistema');
     });
 
     // 1g + 4) REQ. PARA EMPLEOS abiertos
@@ -155,20 +158,20 @@ function SYNC_auditar() {
       if (f) add('🔻 COBERTOR DADO DE BAJA', leg, r[8], 'VAC - COBERTORES', 'Cubre a ' + r[4] + ' hasta ' + fmt(r[7]) + ' – baja ' + fmt(f), 'Asignar otro cobertor o pedir REQ');
     });
 
-    // 1i) Baja que sigue en nómina / BAS
-    Object.keys(B.oficial).forEach(l => {
-      const f = B.oficial[l];
-      if (nom.leg[l] && f.getFullYear() < 2099 && (hoy - f) / 86400000 > 3) add('🔁 BAJA QUE SIGUE EN NÓMINA', l, nom.leg[l], 'BASE - NOMINA ACTIVA', 'Baja ' + fmt(f) + ' (hace más de 3 días) y sigue en la nómina activa', 'Actualizar el reporte de nómina / verificar reingreso');
-    });
-
-    // 2) PP dice BAJA pero sigue activo
-    SYNC_filas_(ss, 'PERIODO DE PRUEBA - SEGUIMIENTO', 3).forEach(r => {
-      const l = String(r[0] || '').trim();
-      if (!l || !/^⚫ BAJA/.test(String(r[23] || ''))) return;
-      if (!B.oficial[l] && (nom.leg[l] || bas[l]))
-        add('⚖ DISCREPANCIA PP vs NÓMINA', l, r[2], 'PERIODO DE PRUEBA - SEGUIMIENTO',
-          'PP marca BAJA (' + (r[22] || '') + ' ' + fmt(r[20]) + ') pero sigue activo en ' + (nom.leg[l] ? 'nómina' : '') + (bas[l] ? ' BAS' : '') + ' y no está en BASE - BAJAS',
-          'Si es baja: esperar/pedir el reporte de BAJAS. Si NO es baja: corregir col. U/W en PP');
+    // 2) Circuito de baja (V10 → Sistema RRHH → Liquidaciones)
+    Object.keys(B.porLegajo).forEach(l => {
+      const f = B.porLegajo[l];
+      const dias = f.getFullYear() >= 2099 ? null : Math.round((hoy - f) / 86400000);
+      const enRRHH = !!B.oficial[l], enNom = !!nom.leg[l], enBAS = !!bas[l];
+      if (!enNom && !enBAS) return; // circuito completo
+      const nombre = nom.leg[l] || '';
+      if (!enRRHH && dias !== null && dias > 30)
+        add('⚖ BAJA VIEJA QUE SIGUE ACTIVA', l, nombre, 'BAJAS - CIRCUITO', 'Baja en V10 del ' + fmt(f) + ' (' + dias + ' d) y sigue activo en ' + (enNom ? 'nómina ' : '') + (enBAS ? 'BAS' : ''),
+          'Si REINGRESÓ: corregir la BAJA en Período de Prueba (col. U/W). Si es BAJA: cargarla en el Sistema RRHH y avisar a Liquidaciones');
+      else if ((!enRRHH || enNom) && dias !== null && dias > 7)
+        add('🔴 CIRCUITO TRABADO – SISTEMA RRHH', l, nombre, 'BAJAS - CIRCUITO', 'Baja ' + fmt(f) + ' hace ' + dias + ' d – ' + (enRRHH ? 'sigue en nómina' : 'no está en el reporte de BAJAS'), 'Cargar / verificar la baja en el Sistema RRHH');
+      else if (enRRHH && !enNom && enBAS && dias !== null && dias > 10)
+        add('🔴 CIRCUITO TRABADO – LIQUIDACIONES', l, nombre, 'BAJAS - CIRCUITO', 'Baja ' + fmt(f) + ' hace ' + dias + ' d – sigue ACTIVO en BAS', 'Reclamar a Liquidaciones la baja en ARCA y BAS');
     });
 
     // 3) Bajas sin legajo
@@ -204,10 +207,22 @@ function SYNC_bajas_() {
     put(porLegajo, l, f); put(oficial, l, f);
     if (r[2]) put(porNombre, SYNC_norm_(r[2]), f);
   });
-  const nom = SYNC_nomina_(ss);
   SYNC_filas_(ss, 'PERIODO DE PRUEBA - SEGUIMIENTO', 3).forEach(r => {
     const l = String(r[0] || '').trim().toUpperCase();
-    if (l && /^⚫ BAJA/.test(String(r[23] || '')) && !nom.leg[l]) put(porLegajo, l, SYNC_fecha_(r[20]));
+    if (l && /^⚫ BAJA/.test(String(r[23] || ''))) put(porLegajo, l, SYNC_fecha_(r[20]));
+  });
+  // CD - SEGUIMIENTO: bajas cargadas en V10 en los últimos 60 días
+  const limite = new Date(); limite.setDate(limite.getDate() - 60);
+  SYNC_filas_(ss, 'CD - SEGUIMIENTO', 2).forEach(r => {
+    const m = String(r[1] || '').toUpperCase().match(/MA?\d+/);
+    const mot = String(r[7] || '').toUpperCase();
+    if (!m || !/\bBAJA\b|DESPID|RENUNC|JUBILAC|DESVINCUL/.test(mot)) return;
+    const fcd = SYNC_fecha_(r[0]);
+    if (fcd < limite) return;
+    let f = fcd;
+    const d = mot.match(/(\d{1,2})[\/-](\d{1,2})/);
+    if (d && fcd.getFullYear() < 2099) f = new Date(fcd.getFullYear(), +d[2] - 1, +d[1]);
+    put(porLegajo, m[0], f);
   });
   SYNC_cache_ = { porLegajo, porNombre, oficial };
   return SYNC_cache_;
